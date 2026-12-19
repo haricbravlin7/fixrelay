@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createAppServer,createLocalEngine} from '../server.mjs';
+
+test('requires passing independent review on latest candidate; settles exactly once',()=>{
+  const engine=createLocalEngine();
+  assert.equal(engine.act('create').escrowBalance,10);
+  const first=engine.act('submit').commit;
+  assert.throws(()=>engine.act('approve'),/unavailable/);
+  assert.equal(engine.act('reject').status,'rejected');
+  assert.throws(()=>engine.act('verify'),/unavailable/);
+  assert.throws(()=>engine.act('approve'),/unavailable/);
+  const second=engine.act('submit').commit;
+  assert.notEqual(first,second);
+  const accepted=engine.act('verify');
+  assert.deepEqual(accepted.review,{commit:second,passed:true});
+  const paid=engine.act('approve');
+  assert.deepEqual([paid.escrowBalance,paid.fixerPaid,paid.verifierPaid],[0,8,2]);
+  assert.equal(paid.transactions.some(x=>x.hash),false);
+  assert.throws(()=>engine.act('approve'),/unavailable/);
+  assert.equal(engine.act('reset').id,null);
+});
+test('expired job can refund but not approve',()=>{
+  let now=1000;
+  const engine=createLocalEngine({now:()=>now,ttl:10});
+  engine.act('create');engine.act('submit');engine.act('verify');
+  assert.throws(()=>engine.act('refund'),/after expiry/);
+  now=1010;
+  assert.equal(engine.getState().canRefund,true);
+  assert.throws(()=>engine.act('approve'),/expired/);
+  const refunded=engine.act('refund');
+  assert.deepEqual([refunded.refunded,refunded.escrowBalance],[10,0]);
+  assert.throws(()=>engine.act('refund'),/unavailable/);
+});
+test('HTTP serves dashboard, rejects invalid requests and returns stateful outcomes',async(t)=>{
+  const server=createAppServer();
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  t.after(()=>new Promise(r=>server.close(r)));
+  const origin='http://127.0.0.1:'+server.address().port;
+  const post=(action,headers={})=>fetch(origin+'/api/action',{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify({action})});
+  const page=await fetch(origin);assert.match(await page.text(),/FixRelay/);
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  assert.equal((await fetch(origin+'/server.mjs')).status,404);
+  assert.equal((await post('unknown')).status,400);
+  assert.equal((await post('create',{origin:'https://other.test'})).status,403);
+  assert.equal((await post('approve')).status,409);
+  for(const action of ['create','submit','reject','submit','verify','approve']) assert.equal((await post(action,{origin})).status,200);
+  const {state}=await (await fetch(origin+'/api/state')).json();
+  assert.equal(state.status,'paid');assert.equal(state.fixerPaid+state.verifierPaid,10);
+});
