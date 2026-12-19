@@ -1,0 +1,9 @@
+{
+  "name": "fixrelay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"start":"node server.mjs","test":"node --test","deploy:testnet":"node scripts/deploy.mjs","smoke:testnet":"node scripts/smoke.mjs"},
+  "engines":{"node":">=22.12"},
+  "dependencies":{"@stellar/stellar-sdk":"17.4.0"}
+}
